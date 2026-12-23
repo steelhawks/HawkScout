@@ -13,6 +13,11 @@ buildscript {
 
         // We use NDK 23 which has both M1 support and is the side-by-side NDK version from AGP.
         ndkVersion = "23.1.7779620"
+
+        // Pin AndroidX libs that react-native-inappbrowser-reborn requests as "1.+";
+        // latest androidx.browser (1.10+) needs compileSdk 36 / AGP 8.9.
+        androidXBrowser = "1.8.0"
+        androidXAnnotation = "1.7.1"
     }
     repositories {
         google()

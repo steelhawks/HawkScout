@@ -46,7 +46,7 @@
     "react-native-modal": "^13.0.1",
     "react-native-network-info": "^5.2.1",
     "react-native-orientation-locker": "^1.6.0",
-    "react-native-pager-view": "^6.2.0",
+    "react-native-pager-view": "~6.2.3",
     "react-native-paper": "^5.12.3",
     "react-native-permissions": "^4.1.4",
     "react-native-prompt-crossplatform": "^1.6.1",

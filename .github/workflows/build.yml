@@ -3,12 +3,18 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
 
 jobs:
   install-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
       - name: Install npm dependencies
         run: npm install
 
@@ -16,87 +22,61 @@ jobs:
     needs: install-and-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
       - name: Install npm dependencies
         run: npm install
       - name: Set up JDK 17
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v2
-        with:
-          api-level: 30
-          target: default
-          build-tools: 30.0.3
-      - name: Setup build tool version variable
-        shell: bash
-        run: |
-          BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)
-          echo "BUILD_TOOL_VERSION=$BUILD_TOOL_VERSION" >> $GITHUB_ENV
-          echo Last build tool version is: $BUILD_TOOL_VERSION
+        uses: android-actions/setup-android@v4
       - name: Decode Keystore
         run: echo "${{ secrets.ANDROID_SIGNING_KEY }}" | base64 --decode > android/app/my-upload-key.keystore
       - name: Build Android Release
-        run: cd android && ./gradlew assembleRelease --no-daemon
-      - name: Sign APK
-        id: sign_app
-        uses: r0adkll/sign-android-release@v1
-        with:
-          releaseDirectory: android/app/build/outputs/apk/release
-          signingKeyBase64: ${{ secrets.ANDROID_SIGNING_KEY }}
-          alias: ${{ secrets.ANDROID_ALIAS }}
-          keyStorePassword: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
         env:
-          BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
+          # Signing values come only from GitHub secrets; nothing is committed.
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_FILE: my-upload-key.keystore
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: cd android && ./gradlew assembleRelease --no-daemon
+      - name: Remove keystore from workspace
+        if: always()
+        run: rm -f android/app/my-upload-key.keystore
       - name: Upload Artifact
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           name: app-release.apk
-          path: android/app/build/outputs/apk/release/
+          # Upload only the APK (Gradle signs it with the release key above).
+          # Never upload the whole output directory.
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
 
   release-android:
     name: Create Android Release
     runs-on: ubuntu-latest
     needs: build-android
+    # Pull requests only build the APK; releases are created from main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
       - name: Download artifact
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@v8
         with:
           name: app-release.apk
       - name: Test artifact download
         run: ls -R
-      - name: Set up Node.js
-        uses: actions/setup-node@v2
-        with:
-          node-version: '14'
-      - name: Read release info from JSON
-        id: read_release_info
+      - name: Create release and upload APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "RELEASE_NAME=$(jq -r '.release_name' release-info.json)" >> $GITHUB_ENV
-          echo "RELEASE_NUMBER=$(jq -r '.release_number' release-info.json)" >> $GITHUB_ENV
-          echo "RELEASE_BODY=$(jq -r '.body' release-info.json)" >> $GITHUB_ENV
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.run_number }}
-          release_name: ${{ env.RELEASE_NAME }}
-          body: ${{ env.RELEASE_BODY }}
-          draft: false
-          prerelease: false
-      - name: Upload release asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ./app-release.apk
-          asset_name: scout24-v${{ env.RELEASE_NUMBER }}.apk
-          asset_content_type: application/vnd.android.package-archive
+          RELEASE_NAME=$(jq -r '.release_name' release-info.json)
+          RELEASE_NUMBER=$(jq -r '.release_number' release-info.json)
+          RELEASE_BODY=$(jq -r '.body' release-info.json)
+          cp ./app-release.apk "scout24-v${RELEASE_NUMBER}.apk"
+          gh release create "${{ github.run_number }}" "scout24-v${RELEASE_NUMBER}.apk" \
+            --title "$RELEASE_NAME" \
+            --notes "$RELEASE_BODY"
